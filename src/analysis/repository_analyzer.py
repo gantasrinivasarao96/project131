@@ -1,5 +1,6 @@
 """Orchestrate repository analysis for Project 131."""
 
+import os
 from pathlib import Path
 
 from src.analysis.change_impact import analyze_change_impact
@@ -9,7 +10,10 @@ from src.analysis.git_history import analyze_git_history
 from src.analysis.graph_metrics import calculate_graph_metrics
 from src.analysis.risk_analysis import calculate_structural_risk
 from src.analysis.static_analysis import run_static_analysis
-from src.graph.graph_builder import build_dependency_graph
+from src.graph.graph_builder import (
+    EXCLUDED_DIRS,
+    build_dependency_graph,
+)
 from src.prediction.prefix_features import extract_prefix_features
 from src.prediction.risk_baseline import calculate_risk_baseline
 from src.refactoring.recommendation_engine import (
@@ -30,7 +34,22 @@ def analyze_repository(
             f"Repository directory not found: {root}"
         )
 
-    python_files = sorted(root.rglob("*.py"))
+    python_files = []
+
+    for current_dir, dir_names, file_names in os.walk(root):
+        dir_names[:] = sorted(
+            name
+            for name in dir_names
+            if name not in EXCLUDED_DIRS
+        )
+
+        for file_name in sorted(file_names):
+            if file_name.endswith(".py"):
+                python_files.append(
+                    Path(current_dir) / file_name
+                )
+
+    python_files.sort()
 
     try:
         git_history = {
@@ -90,6 +109,8 @@ def analyze_repository(
         graph,
         code_metrics,
         git_history,
+        static_analysis,
+        root,
     )
 
     prefix_features = None

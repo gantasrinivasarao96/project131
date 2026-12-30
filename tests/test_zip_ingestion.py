@@ -192,6 +192,39 @@ def test_rejects_file_directory_conflict():
     print("PASS: File/directory conflicts rejected.")
 
 
+
+def test_rejects_multiple_unsafe_path_variants():
+    malicious_paths = [
+        "../outside.txt",
+        "/absolute.txt",
+        "C:/outside.txt",
+        r"folder\\..\\outside.txt",
+        "folder/./outside.txt",
+        "folder//outside.txt",
+    ]
+
+    with TemporaryDirectory() as temporary_directory:
+        root = Path(temporary_directory)
+
+        for index, entry_name in enumerate(malicious_paths):
+            archive_path = root / f"attack_{index}.zip"
+            destination = root / f"output_{index}"
+
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(entry_name, "malicious content")
+
+            try:
+                extract_source_zip(archive_path, destination)
+            except ValueError:
+                assert (
+                    not destination.exists()
+                    or not any(destination.iterdir())
+                )
+            else:
+                raise AssertionError(
+                    f"Unsafe ZIP path was accepted: {entry_name!r}"
+                )
+
 if __name__ == "__main__":
     test_extracts_valid_zip()
     test_rejects_path_traversal()
@@ -202,4 +235,5 @@ if __name__ == "__main__":
     test_rejects_duplicate_file_paths()
     test_accepts_explicit_directory_entries()
     test_rejects_file_directory_conflict()
+    test_rejects_multiple_unsafe_path_variants()
 

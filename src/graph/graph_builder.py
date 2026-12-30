@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 from src.graph.dependency_extractor import extract_repository_imports
@@ -47,18 +46,16 @@ def _resolve_relative_import(
     module_name: str,
     imported_module: str,
     level: int,
+    is_package_initializer: bool = False,
 ) -> str | None:
-    """Resolve a relative import to an absolute module name."""
-    if level <= 0:
-        return imported_module
+    """Resolve a relative import using its containing package."""
+    package_parts = module_name.split(".") if module_name else []
 
-    package_parts = module_name.split(".")
-    if package_parts and package_parts[-1] == "__init__":
-        package_parts.pop()
-    else:
+    if not is_package_initializer:
         package_parts.pop()
 
     remove_count = level - 1
+
     if remove_count > len(package_parts):
         return None
 
@@ -72,14 +69,9 @@ def _resolve_relative_import(
 
 
 def build_dependency_graph(root: Path) -> dict:
-    """Build a directed import dependency graph for a Python repository.
-
-    Nodes represent Python files. Edges represent imports between files
-    inside the repository. Generated and third-party directories are excluded.
-    """
+    """Build a directed import dependency graph for a Python repository."""
     root = root.resolve()
 
-    # Extract imports, then discard paths from excluded directories.
     imports_by_file = extract_repository_imports(root)
     imports_by_file = {
         relative_path: imports
@@ -87,52 +79,80 @@ def build_dependency_graph(root: Path) -> dict:
         if not _is_excluded(Path(relative_path))
     }
 
-    module_to_file: dict[str, str] = {}
+    module_to_files: dict[str, set[str]] = {}
+
     for relative_path in sorted(imports_by_file):
         file_path = root / relative_path
+
         for module_name in _module_names(root, file_path):
-            module_to_file[module_name] = relative_path
+            module_to_files.setdefault(module_name, set()).add(
+                relative_path
+            )
 
     nodes = sorted(imports_by_file)
-    edges: list[dict[str, str]] = []
+    edges: set[tuple[str, str]] = set()
 
     for relative_path in nodes:
         file_path = root / relative_path
         module_names = _module_names(root, file_path)
+        is_initializer = file_path.name == "__init__.py"
 
-        for imported in imports_by_file[relative_path]:
-            target_module = imported
+        # Resolve deeper module candidates before their parent packages.
+        ordered_imports = sorted(
+            imports_by_file[relative_path],
+            key=lambda value: (
+                len(value.lstrip(".").split(".")),
+                len(value),
+            ),
+            reverse=True,
+        )
 
-            # Handle relative imports using the current file's module name.
-            for module_name in module_names:
+        for imported in ordered_imports:
+            candidate_targets: set[str] = set()
+
+            # Count leading dots: ".module" = level 1, "..module" = level 2.
+            level = len(imported) - len(imported.lstrip("."))
+            imported_module = imported[level:]
+
+            if level:
+                # Relative imports must use the canonical module name.
+                # Shortened compatibility aliases are only for absolute imports.
+                canonical_module_name = (
+                    max(
+                        module_names,
+                        key=lambda name: (name.count("."), len(name)),
+                    )
+                    if module_names
+                    else ""
+                )
+
                 resolved = _resolve_relative_import(
-                    module_name,
-                    imported,
-                    0,
+                    canonical_module_name,
+                    imported_module,
+                    level,
+                    is_initializer,
                 )
+
                 if resolved:
-                    target_module = resolved
-                    break
-
-            target_file = module_to_file.get(target_module)
-            if target_file and target_file != relative_path:
-                edges.append(
-                    {
-                        "source": relative_path,
-                        "target": target_file,
-                    }
+                    candidate_targets.update(
+                        module_to_files.get(resolved, set())
+                    )
+            else:
+                candidate_targets.update(
+                    module_to_files.get(imported, set())
                 )
 
-    # Deduplicate and sort for deterministic output.
-    unique_edges = {
-        (edge["source"], edge["target"])
-        for edge in edges
-    }
+            # Never create an edge from an ambiguous module alias.
+            if len(candidate_targets) == 1:
+                target_file = next(iter(candidate_targets))
+
+                if target_file != relative_path:
+                    edges.add((relative_path, target_file))
 
     return {
         "nodes": nodes,
         "edges": [
             {"source": source, "target": target}
-            for source, target in sorted(unique_edges)
+            for source, target in sorted(edges)
         ],
     }

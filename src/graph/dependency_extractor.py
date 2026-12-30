@@ -1,4 +1,3 @@
-
 import ast
 import os
 from pathlib import Path
@@ -19,7 +18,7 @@ EXCLUDED_DIRS = {
 
 
 def extract_imports(file_path: Path) -> set[str]:
-    """Extract absolute and relative module import candidates."""
+    """Extract imported module candidates, preserving relative-import dots."""
     try:
         source = file_path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(file_path))
@@ -35,18 +34,21 @@ def extract_imports(file_path: Path) -> set[str]:
 
         elif isinstance(node, ast.ImportFrom):
             prefix = "." * node.level
+            base = prefix + (node.module or "")
 
-            if node.module:
-                base = prefix + node.module
-                imports.add(base)
+            # Keep the base package/module and possible imported submodules.
+            imports.add(base)
 
-                for alias in node.names:
-                    if alias.name != "*":
-                        imports.add(f"{base}.{alias.name}")
-            else:
-                for alias in node.names:
-                    if alias.name != "*":
-                        imports.add(prefix + alias.name)
+            for alias in node.names:
+                if alias.name != "*":
+                    if node.module:
+                        candidate = f"{base}.{alias.name}"
+                    elif node.level:
+                        candidate = f"{prefix}{alias.name}"
+                    else:
+                        candidate = alias.name
+
+                    imports.add(candidate)
 
     return imports
 

@@ -1,3 +1,4 @@
+
 """Run static analysis tools on a Python repository."""
 
 import json
@@ -53,6 +54,7 @@ def _run_json_command(command: list[str], tool: str) -> dict:
                 "findings": [],
                 "error": "Unexpected Ruff JSON format.",
             }
+
         findings = data
         summary = {"finding_count": len(findings)}
 
@@ -63,8 +65,16 @@ def _run_json_command(command: list[str], tool: str) -> dict:
                 "findings": [],
                 "error": "Unexpected Bandit JSON format.",
             }
+
         findings = data.get("results", [])
         summary = data.get("metrics", {})
+
+        if not isinstance(findings, list):
+            return {
+                "status": "error",
+                "findings": [],
+                "error": "Unexpected Bandit findings format.",
+            }
 
     else:
         return {
@@ -82,7 +92,7 @@ def _run_json_command(command: list[str], tool: str) -> dict:
 
 
 def run_static_analysis(root: Path) -> dict:
-    """Run available Ruff and Bandit checks on repository Python files."""
+    """Run Ruff and Bandit on eligible repository Python files."""
     root = Path(root).resolve()
 
     if not root.is_dir():
@@ -90,6 +100,7 @@ def run_static_analysis(root: Path) -> dict:
             f"Repository directory not found: {root}"
         )
 
+    # Collect Python files while excluding generated and dependency folders.
     python_files = sorted(
         path
         for path in root.rglob("*.py")
@@ -98,15 +109,38 @@ def run_static_analysis(root: Path) -> dict:
 
     if not python_files:
         return {
-            "ruff": {"status": "not_applicable", "findings": []},
-            "bandit": {"status": "not_applicable", "findings": []},
+            "ruff": {
+                "status": "not_applicable",
+                "findings": [],
+            },
+            "bandit": {
+                "status": "not_applicable",
+                "findings": [],
+            },
         }
 
+    # Ruff checks production code and test code.
     file_args = [str(path) for path in python_files]
+
+    # Bandit checks production code only.
+    # Test files are excluded to avoid treating pytest assertions
+    # as production security findings.
+    production_files = [
+        path
+        for path in python_files
+        if "tests" not in path.relative_to(root).parts
+        and not path.name.startswith("test_")
+    ]
+
+    bandit_file_args = [
+        str(path) for path in production_files
+    ]
+
     results = {}
 
     environment_bin = Path(sys.prefix) / "bin"
 
+    # Locate Ruff.
     ruff_candidate = environment_bin / "ruff"
     ruff_executable = (
         str(ruff_candidate)
@@ -130,6 +164,7 @@ def run_static_analysis(root: Path) -> dict:
             "findings": [],
         }
 
+    # Locate Bandit.
     bandit_candidate = environment_bin / "bandit"
     bandit_executable = (
         str(bandit_candidate)
@@ -137,13 +172,19 @@ def run_static_analysis(root: Path) -> dict:
         else shutil.which("bandit")
     )
 
-    if bandit_executable:
+    if not production_files:
+        results["bandit"] = {
+            "status": "not_applicable",
+            "findings": [],
+        }
+    elif bandit_executable:
         results["bandit"] = _run_json_command(
             [
                 bandit_executable,
+                "-q",
                 "-f",
                 "json",
-                *file_args,
+                *bandit_file_args,
             ],
             "bandit",
         )

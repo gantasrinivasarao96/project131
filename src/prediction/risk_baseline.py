@@ -1,12 +1,77 @@
-"""Transparent heuristic baseline for prioritizing defect-risk review."""
+"""Explainable review-priority baseline using structural and static evidence."""
+
+from pathlib import Path
+
+
+def _relative_filename(filename, repository_root):
+    """Convert an analyzer filename into a repository-relative path."""
+    if not isinstance(filename, (str, Path)) or not filename:
+        return None
+
+    path = Path(filename)
+
+    if repository_root is not None:
+        try:
+            root = Path(repository_root).resolve()
+
+            if not path.is_absolute():
+                path = root / path
+
+            return path.resolve().relative_to(root).as_posix()
+        except (ValueError, OSError):
+            return None
+
+    return path.as_posix()
+
+
+def _collect_static_findings(static_analysis, repository_root):
+    """Group valid Ruff and Bandit findings by repository-relative file."""
+    findings = {}
+
+    if not isinstance(static_analysis, dict):
+        return findings
+
+    for tool_name in ("ruff", "bandit"):
+        tool_result = static_analysis.get(tool_name, {})
+
+        if not isinstance(tool_result, dict):
+            continue
+
+        raw_findings = tool_result.get("findings", [])
+
+        if not isinstance(raw_findings, list):
+            continue
+
+        for finding in raw_findings:
+            if not isinstance(finding, dict):
+                continue
+
+            filename = _relative_filename(
+                finding.get("filename"),
+                repository_root,
+            )
+
+            if filename is None:
+                continue
+
+            entry = findings.setdefault(
+                filename,
+                {"ruff": [], "bandit": []},
+            )
+            entry[tool_name].append(finding)
+
+    return findings
 
 
 def calculate_risk_baseline(
     graph: dict,
     code_metrics: list[dict],
     git_history: dict | None = None,
+    static_analysis: dict | None = None,
+    repository_root: Path | None = None,
 ) -> dict:
-    """Score modules using explicit structural and co-change evidence."""
+    """Score review priority using structural, historical and static evidence."""
+
     nodes = graph["nodes"]
     known_nodes = set(nodes)
 
@@ -47,6 +112,11 @@ def calculate_risk_baseline(
 
             if file_b in cochange_counts:
                 cochange_counts[file_b] += 1
+
+    static_findings = _collect_static_findings(
+        static_analysis,
+        repository_root,
+    )
 
     results = []
 
@@ -91,6 +161,55 @@ def calculate_risk_baseline(
                 ),
             })
 
+        file_findings = static_findings.get(
+            node,
+            {"ruff": [], "bandit": []},
+        )
+
+        ruff_findings = file_findings["ruff"]
+        bandit_findings = file_findings["bandit"]
+
+        if ruff_findings:
+            score += 1
+            evidence.append({
+                "type": "static_analysis_ruff",
+                "finding_count": len(ruff_findings),
+                "codes": sorted({
+                    str(item.get("code") or "unknown")
+                    for item in ruff_findings
+                }),
+                "description": (
+                    f"Ruff reported {len(ruff_findings)} "
+                    "code-quality finding(s)."
+                ),
+            })
+
+        if bandit_findings:
+            score += 1
+
+            severity_counts = {}
+            for finding in bandit_findings:
+                severity = str(
+                    finding.get("issue_severity", "UNDEFINED")
+                ).upper()
+                severity_counts[severity] = (
+                    severity_counts.get(severity, 0) + 1
+                )
+
+            evidence.append({
+                "type": "static_analysis_bandit",
+                "finding_count": len(bandit_findings),
+                "severity_counts": severity_counts,
+                "codes": sorted({
+                    str(item.get("test_id") or "unknown")
+                    for item in bandit_findings
+                }),
+                "description": (
+                    f"Bandit reported {len(bandit_findings)} "
+                    "security finding(s)."
+                ),
+            })
+
         if score >= 3:
             priority = "high"
         elif score >= 1:
@@ -101,7 +220,7 @@ def calculate_risk_baseline(
         results.append({
             "file": node,
             "review_score": score,
-            "maximum_score": 4,
+            "maximum_score": 6,
             "review_priority": priority,
             "evidence": evidence,
         })
@@ -119,10 +238,10 @@ def calculate_risk_baseline(
         "module_count": len(results),
         "results": results,
         "interpretation": (
-            "Scores prioritize manual review using structural and "
-            "historical co-change indicators. This is not a trained "
-            "defect predictor, a calibrated probability, or evidence "
-            "that a defect exists. Git history may be unavailable "
-            "or incomplete."
+            "Scores prioritize manual review using structural, historical, "
+            "Ruff and Bandit evidence. Static-analysis findings are "
+            "indicators requiring human review, not confirmed defects. "
+            "This is not a trained defect predictor or calibrated "
+            "probability. Git history may be unavailable or incomplete."
         ),
     }

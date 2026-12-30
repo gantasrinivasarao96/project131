@@ -1,0 +1,2 @@
+# Project 131 has no third-party runtime dependencies.
+# Requires Python 3.10 or newer.

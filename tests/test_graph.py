@@ -289,6 +289,84 @@ def test_nested_relative_package_attribute_import():
 
     print("PASS: nested relative package attribute resolves correctly.")
 
+
+def test_ambiguous_short_module_alias_is_not_resolved():
+    with TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+
+        for package in ("alpha", "beta"):
+            folder = root / package
+            folder.mkdir()
+            (folder / "__init__.py").write_text("", encoding="utf-8")
+            (folder / "common.py").write_text(
+                "VALUE = 1\n",
+                encoding="utf-8",
+            )
+
+        (root / "consumer.py").write_text(
+            "import common\n",
+            encoding="utf-8",
+        )
+        (root / "qualified_consumer.py").write_text(
+            "import alpha.common\n",
+            encoding="utf-8",
+        )
+
+        graph = build_dependency_graph(root)
+        edges = {
+            (edge["source"], edge["target"])
+            for edge in graph["edges"]
+        }
+
+        assert (
+            "consumer.py",
+            "beta/common.py",
+        ) not in edges
+
+        assert (
+            "consumer.py",
+            "alpha/common.py",
+        ) not in edges
+
+        assert (
+            "qualified_consumer.py",
+            "alpha/common.py",
+        ) in edges
+
+
+def test_relative_import_ignores_ambiguous_short_aliases():
+    with TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+
+        package = root / "src" / "alpha"
+        package.mkdir(parents=True)
+
+        (root / "src" / "__init__.py").write_text("", encoding="utf-8")
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "common.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (package / "client.py").write_text(
+            "from . import common\n", encoding="utf-8"
+        )
+
+        other_package = root / "alpha"
+        other_package.mkdir()
+        (other_package / "__init__.py").write_text("", encoding="utf-8")
+        (other_package / "common.py").write_text(
+            "VALUE = 2\n", encoding="utf-8"
+        )
+
+        graph = build_dependency_graph(root)
+        edges = {
+            (edge["source"], edge["target"])
+            for edge in graph["edges"]
+        }
+
+        expected = (
+            "src/alpha/client.py",
+            "src/alpha/common.py",
+        )
+        assert expected in edges, edges
+
 if __name__ == "__main__":
     test_sample_dependency_graph()
     test_src_layout_dependency_resolution()
@@ -299,3 +377,27 @@ if __name__ == "__main__":
     test_direct_package_import_resolves_initializer()
     test_relative_package_attribute_import()
     test_nested_relative_package_attribute_import()
+    test_ambiguous_short_module_alias_is_not_resolved()
+    test_relative_import_ignores_ambiguous_short_aliases()
+
+
+def test_root_package_initializer_relative_import_does_not_crash():
+    with TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+
+        (root / "__init__.py").write_text(
+            "from . import helper\n", encoding="utf-8"
+        )
+        (root / "helper.py").write_text(
+            "VALUE = 1\n", encoding="utf-8"
+        )
+
+        graph = build_dependency_graph(root)
+
+        expected = ("__init__.py", "helper.py")
+        edges = {
+            (edge["source"], edge["target"])
+            for edge in graph["edges"]
+        }
+
+        assert expected in edges, edges
