@@ -82,10 +82,26 @@ def extract_source_zip(
                     )
 
                 mode = entry.external_attr >> 16
+                file_type = stat.S_IFMT(mode)
 
-                if stat.S_ISLNK(mode):
+                if file_type == stat.S_IFLNK:
                     raise ValueError(
                         f"Symbolic links are not allowed: {name!r}"
+                    )
+
+                if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError(
+                        f"Special ZIP file types are not allowed: {name!r}"
+                    )
+
+                if is_directory and file_type == stat.S_IFREG:
+                    raise ValueError(
+                        f"ZIP directory has conflicting file type: {name!r}"
+                    )
+
+                if not is_directory and file_type == stat.S_IFDIR:
+                    raise ValueError(
+                        f"ZIP file has conflicting directory type: {name!r}"
                     )
 
                 if entry.file_size < 0:
@@ -104,7 +120,7 @@ def extract_source_zip(
                 else:
                     file_paths.add(normalized_name)
 
-                validated_entries.append((entry, target, normalized_name))
+                validated_entries.append((entry, target))
 
             for file_name in file_paths:
                 prefix = file_name + "/"
@@ -119,18 +135,33 @@ def extract_source_zip(
                         f"ZIP path is both a file and directory: {directory_name!r}"
                     )
 
-            for entry, target, _ in validated_entries:
+            extracted_bytes = 0
+
+            for entry, target in validated_entries:
                 if entry.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue
 
                 target.parent.mkdir(parents=True, exist_ok=True)
+
                 with archive.open(entry) as source, target.open("xb") as output:
-                    shutil.copyfileobj(source, output)
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+
+                        extracted_bytes += len(chunk)
+                        if extracted_bytes > max_uncompressed_bytes:
+                            raise ValueError(
+                                "Archive exceeds the uncompressed size limit."
+                            )
+
+                        output.write(chunk)
 
         return root
 
     except (zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+        shutil.rmtree(root, ignore_errors=True)
         raise ValueError(
             "The supplied file is not a valid ZIP archive."
         ) from exc

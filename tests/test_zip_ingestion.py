@@ -237,3 +237,66 @@ if __name__ == "__main__":
     test_rejects_file_directory_conflict()
     test_rejects_multiple_unsafe_path_variants()
 
+
+
+def test_rejects_special_unix_file_types():
+    import stat
+
+    with TemporaryDirectory() as temporary_directory:
+        root = Path(temporary_directory)
+        archive_path = root / "fifo.zip"
+        destination = root / "extracted"
+
+        info = zipfile.ZipInfo("project/pipe")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFIFO | 0o600) << 16
+
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr(info, "")
+
+        try:
+            extract_source_zip(archive_path, destination)
+        except ValueError as exc:
+            assert "Special ZIP file types are not allowed" in str(exc)
+        else:
+            raise AssertionError("Expected special file type rejection.")
+
+        assert not destination.exists()
+
+
+def test_cleans_destination_after_corrupt_file():
+    with TemporaryDirectory() as temporary_directory:
+        root = Path(temporary_directory)
+        archive_path = root / "corrupt.zip"
+        destination = root / "extracted"
+
+        with zipfile.ZipFile(
+            archive_path, "w", compression=zipfile.ZIP_STORED
+        ) as archive:
+            archive.writestr("project/first.py", "print('first')\n")
+            archive.writestr("project/second.py", "A" * 100)
+
+        with zipfile.ZipFile(archive_path) as archive:
+            info = archive.getinfo("project/second.py")
+
+        data_offset = (
+            info.header_offset
+            + 30
+            + len(info.filename.encode("utf-8"))
+            + len(info.extra)
+        )
+
+        with archive_path.open("r+b") as archive_file:
+            archive_file.seek(data_offset)
+            original_byte = archive_file.read(1)
+            archive_file.seek(data_offset)
+            archive_file.write(bytes([original_byte[0] ^ 0xFF]))
+
+        try:
+            extract_source_zip(archive_path, destination)
+        except ValueError as exc:
+            assert "valid ZIP" in str(exc)
+        else:
+            raise AssertionError("Expected corrupt ZIP rejection.")
+
+        assert not destination.exists()
