@@ -487,6 +487,26 @@ function render(report) {
     const recommendations =
         report.refactoring_recommendations || {};
 
+    const history = report.git_history || {};
+    const historyAvailable = history.status === "completed";
+
+    const historyMetric = metric(
+        "Git history",
+        historyAvailable
+            ? `Available · ${history.commit_count ?? 0} commits`
+            : "Unavailable"
+    );
+
+    if (!historyAvailable) {
+        historyMetric.append(
+            element(
+                "small",
+                history.reason || "Git history could not be analyzed.",
+                "muted"
+            )
+        );
+    }
+
     $("metrics").replaceChildren(
         metric("Repository", report.repository),
         metric("Python files", report.python_file_count),
@@ -494,9 +514,14 @@ function render(report) {
         metric("Dependency edges", graph.edge_count),
         metric("High review priority", high),
         metric(
-            "Refactoring suggestions",
-            recommendations.recommendation_count
-        )
+            "Grouped refactoring suggestions",
+            (
+                recommendations.grouped_recommendation_count ??
+                recommendations.recommendation_count ??
+                0
+            )
+        ),
+        historyMetric
     );
 
     const staticBox = $("static");
@@ -554,15 +579,41 @@ function render(report) {
         ])
     );
 
+    const groupedRecommendations =
+        recommendations.grouped_recommendations;
+
+    const recommendationRows = Array.isArray(groupedRecommendations)
+        ? groupedRecommendations.map(item => {
+            const evidence = Object.entries(item.evidence || {})
+                .map(([key, value]) => `${key}: ${value}`)
+                .join("; ");
+
+            return [
+                item.file || "—",
+                item.file_type || "other",
+                (item.triggers || []).join(", "),
+                evidence || "—",
+                item.recommendation || item.reason || "—"
+            ];
+        })
+        : (recommendations.recommendations || []).map(item => [
+            item.file || item.module || "—",
+            "unclassified",
+            item.type || "—",
+            JSON.stringify(item.evidence || {}),
+            item.recommendation || item.description || "—"
+        ]);
+
     showTable(
         $("refactoring"),
-        ["Module", "Recommendation"],
-        (recommendations.recommendations || []).map(item => [
-            item.file || item.module || "—",
-            item.recommendation ||
-            item.description ||
-            JSON.stringify(item)
-        ])
+        [
+            "Module",
+            "File type",
+            "Triggered signals",
+            "Evidence",
+            "Review guidance"
+        ],
+        recommendationRows
     );
 
     $("json").textContent =
@@ -616,6 +667,11 @@ def find_project_root(root: Path) -> Path:
         raise ValueError(
             "ZIP contains no Python source files."
         )
+
+    # Preserve the actual repository root when Git metadata
+    # is present, even if all Python files are inside src/.
+    if (root / ".git").exists():
+        return root
 
     if any(path.parent == root for path in python_files):
         return root
