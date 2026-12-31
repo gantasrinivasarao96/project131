@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from src.analysis.repository_analyzer import analyze_repository
+from src.ingestion.project_root import find_python_project_root
 from src.ingestion.zip_ingestion import extract_source_zip
 from src.reporting.json_report import save_json_report
 
@@ -52,32 +53,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
-
-
-def _find_python_project(extraction_root: Path) -> Path:
-    """Find the project root in an extracted archive."""
-    python_files = list(extraction_root.rglob("*.py"))
-
-    if not python_files:
-        raise ValueError(
-            "ZIP archive contains no Python source files."
-        )
-
-    if any(path.parent == extraction_root for path in python_files):
-        return extraction_root
-
-    first_parts = {
-        path.relative_to(extraction_root).parts[0]
-        for path in python_files
-    }
-
-    if len(first_parts) == 1:
-        candidate = extraction_root / next(iter(first_parts))
-
-        if candidate.is_dir() and any(candidate.rglob("*.py")):
-            return candidate
-
-    return extraction_root
 
 
 def _analyze_and_report(
@@ -131,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                     Path(workspace) / "extracted",
                 )
 
-                repository = _find_python_project(extracted_root)
+                repository = find_python_project_root(extracted_root)
 
                 report, output_path = _analyze_and_report(
                     repository,

@@ -10,6 +10,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from src.analysis.repository_analyzer import analyze_repository
+from src.ingestion.project_root import (
+    find_python_project_root as find_project_root,
+)
 from src.ingestion.zip_ingestion import extract_source_zip
 from src.reporting.json_report import save_json_report
 
@@ -17,21 +20,6 @@ HOST = "127.0.0.1"
 PORT = 8000
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_REQUEST = MAX_UPLOAD + 1024 * 1024
-
-EXCLUDED_DIRS = {
-    ".git",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    "site-packages",
-    "node_modules",
-    "dist",
-    "build",
-}
-
 
 HTML = r"""
 <!DOCTYPE html>
@@ -649,45 +637,6 @@ $("download").addEventListener("click", () => {
 </body>
 </html>
 """
-
-
-def find_project_root(root: Path) -> Path:
-    """Find the Python project inside the extracted ZIP."""
-
-    python_files = [
-        path
-        for path in root.rglob("*.py")
-        if not any(
-            part in EXCLUDED_DIRS
-            for part in path.relative_to(root).parts
-        )
-    ]
-
-    if not python_files:
-        raise ValueError(
-            "ZIP contains no Python source files."
-        )
-
-    # Preserve the actual repository root when Git metadata
-    # is present, even if all Python files are inside src/.
-    if (root / ".git").exists():
-        return root
-
-    if any(path.parent == root for path in python_files):
-        return root
-
-    first_parts = {
-        path.relative_to(root).parts[0]
-        for path in python_files
-    }
-
-    if len(first_parts) == 1:
-        candidate = root / next(iter(first_parts))
-
-        if candidate.is_dir():
-            return candidate
-
-    return root
 
 
 def get_uploaded_zip(
