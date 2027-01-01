@@ -3,6 +3,10 @@
 import os
 from pathlib import Path
 
+from src.analysis.application_scope import (
+    build_reachable_graph,
+    find_application_entry_points,
+)
 from src.analysis.change_impact import analyze_change_impact
 from src.analysis.code_metrics import calculate_code_metrics
 from src.analysis.dependency_cycles import detect_dependency_cycles
@@ -38,16 +42,13 @@ def analyze_repository(
 
     for current_dir, dir_names, file_names in os.walk(root):
         dir_names[:] = sorted(
-            name
-            for name in dir_names
+            name for name in dir_names
             if name not in EXCLUDED_DIRS
         )
 
         for file_name in sorted(file_names):
             if file_name.endswith(".py"):
-                python_files.append(
-                    Path(current_dir) / file_name
-                )
+                python_files.append(Path(current_dir) / file_name)
 
     python_files.sort()
 
@@ -62,6 +63,7 @@ def analyze_repository(
             "reason": str(exc),
         }
 
+    # Preserve the complete repository dependency graph.
     graph = build_dependency_graph(root)
 
     change_impact = (
@@ -93,6 +95,7 @@ def analyze_repository(
 
     static_analysis = run_static_analysis(root)
 
+    # Preserve the existing whole-repository analysis.
     structural_risk = calculate_structural_risk(
         graph,
         code_metrics,
@@ -113,7 +116,52 @@ def analyze_repository(
         root,
     )
 
+    # Build an application-reachable graph from conventional entry points.
+    application_entry_points = find_application_entry_points(graph)
+    production_graph = build_reachable_graph(
+        graph,
+        application_entry_points,
+    )
+
+    application_scope_status = (
+        "completed"
+        if application_entry_points
+        else "no_conventional_entry_point_found"
+    )
+
+    production_nodes = set(production_graph["nodes"])
+
+    production_code_metrics = [
+        item for item in code_metrics
+        if item["file"] in production_nodes
+    ]
+
+    production_graph_metrics = calculate_graph_metrics(
+        production_graph,
+    )
+
+    production_structural_risk = calculate_structural_risk(
+        production_graph,
+        production_code_metrics,
+    )
+
+    production_refactoring_recommendations = (
+        generate_refactoring_recommendations(
+            production_graph,
+            production_code_metrics,
+        )
+    )
+
+    production_risk_baseline = calculate_risk_baseline(
+        production_graph,
+        production_code_metrics,
+        git_history,
+        static_analysis,
+        root,
+    )
+
     prefix_features = None
+
     if fixing_commit is not None:
         prefix_features = extract_prefix_features(
             root,
@@ -123,6 +171,8 @@ def analyze_repository(
     return {
         "repository": root.name,
         "python_file_count": len(python_files),
+
+        # Complete repository view.
         "dependency_graph": graph,
         "git_history": git_history,
         "change_impact": change_impact,
@@ -136,5 +186,20 @@ def analyze_repository(
         "refactoring_recommendations": (
             refactoring_recommendations
         ),
+
+        # Application-reachable architecture and risk view.
+        "application_entry_points": application_entry_points,
+        "application_scope_method": "static_import_reachability",
+        "application_scope_status": application_scope_status,
+
+        # Legacy production keys retained for compatibility.
+        "production_dependency_graph": production_graph,
+        "production_graph_metrics": production_graph_metrics,
+        "production_structural_risk": production_structural_risk,
+        "production_risk_baseline": production_risk_baseline,
+        "production_refactoring_recommendations": (
+            production_refactoring_recommendations
+        ),
+
         "prefix_features": prefix_features,
     }
