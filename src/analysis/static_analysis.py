@@ -75,6 +75,12 @@ def _run_json_command(command: list[str], tool: str) -> dict:
                 "findings": [],
                 "error": "Unexpected Bandit findings format.",
             }
+        if not isinstance(summary, dict):
+            return {
+                "status": "error",
+                "findings": [],
+                "error": "Unexpected Bandit metrics format.",
+            }
 
     else:
         return {

@@ -157,3 +157,11 @@ def test_executable_not_found_returns_error(monkeypatch):
 if __name__ == "__main__":
     test_static_analysis()
     print("PASS: Static analysis integration test completed.")
+
+
+def test_bandit_unexpected_metrics_structure(monkeypatch):
+    result = SimpleNamespace(stdout=json.dumps({"results": [], "metrics": []}), returncode=0)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: result)
+    output = _run_json_command(["bandit"], "bandit")
+    assert output["status"] == "error"
+    assert output["findings"] == []
