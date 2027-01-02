@@ -115,6 +115,7 @@ def extract_prefix_features(
         root,
         "rev-parse",
         "--verify",
+        "--end-of-options",
         f"{fixing_commit}^{{commit}}",
     ).strip()
 

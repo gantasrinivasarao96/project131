@@ -200,9 +200,10 @@ class TestPrefixFeatures(unittest.TestCase):
             root = Path(directory)
             create_repository(root)
 
-            with self.assertRaises(RuntimeError):
-                extract_prefix_features(root, "invalid-commit-hash")
-
+            for invalid_commit in ("invalid-commit-hash", "", "-invalid"):
+                with self.subTest(commit=invalid_commit):
+                    with self.assertRaises(RuntimeError):
+                        extract_prefix_features(root, invalid_commit)
 
 if __name__ == "__main__":
     unittest.main()

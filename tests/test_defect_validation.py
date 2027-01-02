@@ -147,15 +147,17 @@ def test_invalid_commit_hash_is_rejected():
         root = Path(directory)
         create_repository(root)
 
-        try:
-            inspect_commit(root, "invalid-commit-hash")
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError("Expected invalid commit hash to fail")
+        for invalid_commit in ("invalid-commit-hash", "", "-invalid"):
+            try:
+                inspect_commit(root, invalid_commit)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError(
+                    f"Expected invalid commit hash to fail: {invalid_commit!r}"
+                )
 
-    print("PASS: Invalid commit hash rejected.")
-
+    print("PASS: Invalid commit hashes rejected.")
 
 def test_non_git_directory_is_rejected():
     with TemporaryDirectory() as directory:

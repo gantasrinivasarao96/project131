@@ -115,6 +115,7 @@ def inspect_commit(
         root,
         "rev-parse",
         "--verify",
+        "--end-of-options",
         f"{commit_hash}^{{commit}}",
     ).strip()
 
